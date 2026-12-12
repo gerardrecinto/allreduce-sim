@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure
+      - name: Verify real data on every algorithm
+        run: |
+          for a in ring halving-doubling tree auto; do
+            ./build/allreduce_sim --algo "$a" --ranks 8 --elements 100003 --verify | grep -q '"verified":true'
+          done
+          ./build/allreduce_sim --algo tree --ranks 7 --elements 1000 --verify | grep -q '"verified":true'
+      - name: Bad input fails with a message
+        run: |
+          if ./build/allreduce_sim --algo halving-doubling --ranks 6 --elements 100 2>err.txt; then exit 1; fi
+          grep -q "power of two" err.txt
+
+  sanitizers:
+    name: ASan and UBSan
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: cmake -S . -B build -DSANITIZE=ON
+      - run: cmake --build build
+      - run: ctest --test-dir build --output-on-failure

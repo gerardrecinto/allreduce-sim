@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>allreduce-sim: which allreduce, at what cost</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Ccircle cx=%2716%27 cy=%2716%27 r=%2711%27 fill=%27none%27 stroke=%27%2322d3ee%27 stroke-width=%273%27/%3E%3C/svg%3E">
+<meta name="description" content="C++17 allreduce simulator: ring, halving-doubling and tree schedules, an alpha-beta cost model, and a data check that every schedule gives the right sum.">
+<style>
+:root{--bg:#070b14;--panel:#0e1524;--line:#1f2b45;--fg:#e8eefc;--mute:#9fb0cc;--a:#22d3ee;--b:#a78bfa;--c:#34d399;--w:#fbbf24}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:var(--a)}code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.wrap{max-width:1040px;margin:0 auto;padding:0 18px}
+.bg{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden}
+.bg i{position:absolute;border-radius:50%;filter:blur(100px);opacity:.25}
+.bg i:nth-child(1){width:44vmax;height:44vmax;left:-12vmax;top:-14vmax;background:#06b6d4;animation:d1 28s ease-in-out infinite alternate}
+.bg i:nth-child(2){width:40vmax;height:40vmax;right:-14vmax;top:10vmax;background:#7c3aed;animation:d2 34s ease-in-out infinite alternate}
+.bg i:nth-child(3){width:34vmax;height:34vmax;left:25vw;bottom:-18vmax;background:#10b981;animation:d3 40s ease-in-out infinite alternate}
+@keyframes d1{to{transform:translate(9vmax,7vmax)}}@keyframes d2{to{transform:translate(-8vmax,9vmax)}}@keyframes d3{to{transform:translate(-9vmax,-6vmax)}}
+nav{position:sticky;top:0;z-index:5;backdrop-filter:blur(12px);background:rgba(7,11,20,.7);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;justify-content:space-between;align-items:center;height:54px}
+nav b{letter-spacing:.02em}nav a{color:var(--mute);text-decoration:none;margin-left:18px;font-size:14px}nav a:hover{color:var(--fg)}
+.hero{padding:76px 0 30px;text-align:center}
+.pill{display:inline-block;font-size:13px;color:var(--a);border:1px solid var(--line);padding:4px 12px;border-radius:99px;margin-bottom:18px}
+h1{font-size:clamp(34px,6vw,60px);line-height:1.06;margin:0 0 16px;letter-spacing:-.02em;background:linear-gradient(100deg,#22d3ee,#a78bfa 50%,#34d399);background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:sheen 8s linear infinite alternate}
+@keyframes sheen{to{background-position:100% 0}}
+.lede{max-width:680px;margin:0 auto 26px;color:var(--mute);font-size:18px}
+.btns{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+.btn{padding:10px 18px;border-radius:10px;border:1px solid var(--line);color:var(--fg);text-decoration:none;font-weight:600;background:var(--panel);transition:transform .2s,border-color .2s}
+.btn:hover{transform:translateY(-2px);border-color:var(--a)}.btn.p{background:linear-gradient(90deg,#0891b2,#7c3aed);border-color:transparent}
+.stats{display:flex;gap:30px;justify-content:center;flex-wrap:wrap;margin-top:34px;color:var(--mute);font-size:14px}.stats b{display:block;font-size:26px;color:var(--fg)}
+section{padding:46px 0}h2{font-size:28px;margin:0 0 6px}.sub{color:var(--mute);margin:0 0 20px;max-width:720px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
+.row{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px}@media(max-width:820px){.row{grid-template-columns:1fr}}
+.ctl{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin-bottom:12px;font-size:14px;color:var(--mute)}
+select,input[type=range]{accent-color:#22d3ee}select{background:#0b1220;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 8px}
+canvas{width:100%;height:auto;display:block;border-radius:12px;background:#0a101d}
+.lbl{font-size:13px;color:var(--mute);margin-top:8px;min-height:20px}
+svg text{fill:var(--mute);font-size:11px}.leg{display:flex;gap:16px;font-size:13px;color:var(--mute);margin-top:8px;flex-wrap:wrap}.leg i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:6px}
+.grid{display:grid;gap:3px;font-size:11px;color:var(--mute);overflow-x:auto}
+.cell{height:22px;border-radius:4px;opacity:0;transform:scale(.6);transition:opacity .4s,transform .4s}.cell.on{opacity:1;transform:none}
+pre{background:#0a101d;border:1px solid var(--line);border-radius:12px;padding:14px;overflow:auto;font-size:13px;margin:0}
+.reveal{opacity:0;transform:translateY(22px);transition:opacity .7s,transform .7s}.reveal.in{opacity:1;transform:none}
+.note{color:var(--mute);font-size:13px;margin-top:12px}
+footer{padding:36px 0 60px;color:var(--mute);font-size:14px;text-align:center}
+@media(prefers-reduced-motion:reduce){.bg i,h1{animation:none}.reveal{opacity:1;transform:none;transition:none}.cell{opacity:1;transform:none;transition:none}}
+</style></head><body>
+<div class="bg"><i></i><i></i><i></i></div>
+<nav><div class="wrap"><b>allreduce-sim</b><div><a href="#watch">Watch</a><a href="#cost">Cost</a><a href="#map">Winner map</a><a href="#run">Run it</a><a href="https://github.com/gerardrecinto/allreduce-sim">GitHub</a></div></div></nav>
+
+<header class="hero"><div class="wrap">
+  <span class="pill">C++17 · alpha-beta cost model · every schedule checked for the right sum</span>
+  <h1>Which allreduce, at what cost?</h1>
+  <p class="lede">Ring, halving-doubling and tree schedules for gradient sync. See each step move, price it by message size and rank count, and find where the winner changes.</p>
+  <div class="btns"><a class="btn p" href="#watch">Watch a schedule</a><a class="btn" href="#run">Run it locally</a></div>
+  <div class="stats"><div><b id="s-cfg">759</b>modeled configurations</div><div><b>3</b>algorithms</div><div><b>0</b>dependencies</div></div>
+</div></header>
+
+<section id="watch" class="reveal"><div class="wrap">
+  <h2>Watch a schedule run</h2>
+  <p class="sub">Each step lists transfers that happen at the same time. Gold means a reduce (the receiver adds), cyan means a copy.</p>
+  <div class="card">
+    <div class="ctl"><label>Algorithm <select id="algo"><option value="ring">ring</option><option value="hd">halving-doubling</option><option value="tree">tree</option></select></label>
+    <label>Ranks <input id="ranks" type="range" min="2" max="16" value="8"> <b id="rv" class="mono">8</b></label></div>
+    <canvas id="cv" width="900" height="460" role="img" aria-label="Animated allreduce schedule"></canvas>
+    <div class="lbl mono" id="lbl"></div>
+  </div>
+</div></section>
+
+<section id="cost" class="reveal"><div class="wrap">
+  <h2>Time by message size</h2>
+  <p class="sub">Small messages are limited by the number of steps. Large ones are limited by bytes sent. Numbers come from the C++ cost model at 5 microseconds per message and 100 Gb/s per rank.</p>
+  <div class="card">
+    <div class="ctl"><label>Ranks <select id="pc"></select></label><span id="win" class="mono"></span></div>
+    <svg id="chart" viewBox="0 0 900 340" width="100%" role="img" aria-label="Allreduce time against message size"></svg>
+    <div class="leg"><span><i style="background:var(--a)"></i>ring</span><span><i style="background:var(--b)"></i>halving-doubling</span><span><i style="background:var(--w)"></i>tree</span></div>
+  </div>
+</div></section>
+
+<section id="map" class="reveal"><div class="wrap">
+  <h2>Winner map</h2>
+  <p class="sub">The fastest algorithm for each rank count and message size. Halving-doubling needs a power of two, and on those counts it matches the tree's step count while sending less, so the tree only wins on the others.</p>
+  <div class="card"><div id="map-grid" class="grid"></div>
+    <div class="leg"><span><i style="background:var(--a)"></i>ring</span><span><i style="background:var(--b)"></i>halving-doubling</span><span><i style="background:var(--w)"></i>tree</span><span>columns: message size from 1 KB to 4 GB</span></div></div>
+  <p class="note">This is a model of an ideal network with one egress rate per rank. It ignores topology, congestion and compute overlap, so use it to see the shape of the trade-off, not to predict a cluster.</p>
+</div></section>
+
+<section id="run" class="reveal"><div class="wrap">
+  <h2>Run it locally</h2>
+  <pre class="mono">git clone https://github.com/gerardrecinto/allreduce-sim && cd allreduce-sim
+cmake -S . -B build && cmake --build build && ctest --test-dir build
+./build/allreduce_sim --algo auto --ranks 8 --elements 1048576 --verify
+./build/allreduce_sim --algo ring --ranks 8 --elements 268435456 --straggler 3:0.25</pre>
+  <p class="note">--verify moves real data between simulated ranks and fails if any rank has the wrong sum. --straggler RANK:FACTOR slows one rank's egress.</p>
+</div></section>
+<footer><div class="wrap">MIT licensed · <a href="https://github.com/gerardrecinto/allreduce-sim">source</a></div></footer>
+
+<script>
+(function(){
+var reduce=matchMedia('(prefers-reduced-motion:reduce)').matches;
+var $=function(i){return document.getElementById(i)};
+var COL={ring:'#22d3ee',halving:'#a78bfa',hd:'#a78bfa','halving-doubling':'#a78bfa',tree:'#fbbf24'};
+/* reveal on scroll */
+var io='IntersectionObserver' in window?new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting){e.target.classList.add('in');io.unobserve(e.target)}})},{threshold:.12}):null;
+[].forEach.call(document.querySelectorAll('.reveal'),function(el){io?io.observe(el):el.classList.add('in')});
+
+/* schedule animation (visual only; step counts match the C++ schedules) */
+function sched(a,P){var S=[],r,d,s;
+ if(a==='ring'){for(var ph=0;ph<2;ph++)for(s=0;s<P-1;s++){var st=[];for(r=0;r<P;r++)st.push([r,(r+1)%P,ph===0]);S.push(st)}}
+ else if(a==='hd'){if(P&(P-1))return null;for(d=P/2;d>=1;d/=2){S.push(range(P).map(function(r){return[r,r^d,true]}))}for(d=1;d<P;d*=2){S.push(range(P).map(function(r){return[r,r^d,false]}))}}
+ else{for(d=1;d<P;d*=2){var u=[];for(r=0;r<P;r++)if(r%(2*d)===d)u.push([r,r-d,true]);S.push(u)}var top=1;while(top<P)top*=2;for(d=top/2;d>=1;d/=2){var v=[];for(r=0;r<P;r++)if(r%(2*d)===0&&r+d<P)v.push([r,r+d,false]);S.push(v)}}
+ return S}
+function range(n){var o=[];for(var i=0;i<n;i++)o.push(i);return o}
+var cv=$('cv'),ctx=cv.getContext('2d'),st={a:'ring',P:8,S:null,k:0,t:0,last:0};
+function setup(){st.a=$('algo').value;st.P=+$('ranks').value;$('rv').textContent=st.P;
+ var P=st.P;if(st.a==='hd'&&(P&(P-1))){var q=1;while(q*2<=P)q*=2;P=q;$('ranks').value=P;$('rv').textContent=P;st.P=P}
+ st.S=sched(st.a,st.P);st.k=0;st.t=0}
+function pos(r,P){var W=cv.width,H=cv.height,R=Math.min(W,H)*.36,an=-Math.PI/2+2*Math.PI*r/P;return[W/2+R*Math.cos(an),H/2+R*Math.sin(an)]}
+function draw(now){
+ var W=cv.width,H=cv.height,P=st.P,S=st.S;ctx.clearRect(0,0,W,H);
+ var dt=Math.min(50,now-st.last);st.last=now;if(!reduce)st.t+=dt/(P>10?650:900);
+ if(st.t>=1){st.t=0;st.k=(st.k+1)%(S.length+1)}
+ var k=Math.min(st.k,S.length-1),step=S[k],done=st.k>=S.length,i;
+ ctx.lineWidth=1;ctx.strokeStyle='#1f2b45';
+ for(i=0;i<P;i++){var p0=pos(i,P),p1=pos((i+1)%P,P);ctx.beginPath();ctx.moveTo(p0[0],p0[1]);ctx.lineTo(p1[0],p1[1]);ctx.stroke()}
+ if(!done&&step){for(i=0;i<step.length;i++){var t=step[i],a=pos(t[0],P),b=pos(t[1],P),c=t[2]?'#fbbf24':'#22d3ee',e=reduce?1:Math.min(1,st.t*1.15);
+  ctx.strokeStyle=c;ctx.globalAlpha=.35;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.lineTo(b[0],b[1]);ctx.stroke();ctx.globalAlpha=1;
+  ctx.fillStyle=c;ctx.beginPath();ctx.arc(a[0]+(b[0]-a[0])*e,a[1]+(b[1]-a[1])*e,5,0,7);ctx.fill()}}
+ for(i=0;i<P;i++){var q=pos(i,P);ctx.fillStyle=done?'#064e3b':'#0e1524';ctx.strokeStyle=done?'#34d399':'#38486b';ctx.lineWidth=2;ctx.beginPath();ctx.arc(q[0],q[1],19,0,7);ctx.fill();ctx.stroke();ctx.fillStyle='#e8eefc';ctx.font='13px ui-monospace,monospace';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(i,q[0],q[1])}
+ $('lbl').textContent=done?'Done: every rank holds the sum. '+S.length+' steps for '+P+' ranks.':'Step '+(st.k+1)+' of '+S.length+': '+(step&&step[0]&&step[0][2]?'reduce (receiver adds)':'copy (receiver overwrites)')+', '+step.length+' transfers at once';
+ requestAnimationFrame(draw)}
+$('algo').onchange=$('ranks').oninput=setup;setup();requestAnimationFrame(draw);
+
+/* chart and winner map from the C++ sweep */
+fetch('data.json').then(function(r){return r.json()}).then(function(D){
+ $('s-cfg').textContent=D.length;
+ var Ps=[],i;D.forEach(function(r){if(Ps.indexOf(r.ranks)<0)Ps.push(r.ranks)});
+ var sel=$('pc');Ps.forEach(function(p){var o=document.createElement('option');o.value=p;o.textContent=p;if(p===96)o.selected=true;sel.appendChild(o)});
+ function key(P,e,a){for(var j=0;j<D.length;j++){var r=D[j];if(r.ranks===P&&r.algo===a&&r.elements===Math.pow(2,e))return r.time_us}return null}
+ function chart(){var P=+sel.value,svg=$('chart'),X0=60,X1=880,Y0=20,Y1=300,out='',lo=1e9,hi=0,a,e,v;
+  var algos=['ring','halving-doubling','tree'];
+  algos.forEach(function(a){for(e=8;e<=30;e++){v=key(P,e,a);if(v){lo=Math.min(lo,v);hi=Math.max(hi,v)}}});
+  var ly0=Math.floor(Math.log10(lo)),ly1=Math.ceil(Math.log10(hi));
+  function px(e){return X0+(e-8)/22*(X1-X0)}function py(v){return Y1-(Math.log10(v)-ly0)/(ly1-ly0)*(Y1-Y0)}
+  for(var y=ly0;y<=ly1;y++){out+='<line x1="'+X0+'" x2="'+X1+'" y1="'+py(Math.pow(10,y))+'" y2="'+py(Math.pow(10,y))+'" stroke="#1f2b45"/><text x="'+(X0-8)+'" y="'+(py(Math.pow(10,y))+4)+'" text-anchor="end">'+(y<3?Math.pow(10,y)+' us':y<6?Math.pow(10,y-3)+' ms':Math.pow(10,y-6)+' s')+'</text>'}
+  [10,14,18,22,26,30].forEach(function(e){var b=Math.pow(2,e)*4,t=b<1048576?(b/1024)+' KB':b<1073741824?(b/1048576)+' MB':(b/1073741824)+' GB';out+='<text x="'+px(e)+'" y="324" text-anchor="middle">'+t+'</text>'});
+  algos.forEach(function(a){var d='';for(e=8;e<=30;e++){v=key(P,e,a);if(v)d+=(d?'L':'M')+px(e).toFixed(1)+' '+py(v).toFixed(1)}
+   if(d)out+='<path d="'+d+'" fill="none" stroke="'+COL[a]+'" stroke-width="2.4" stroke-linecap="round" pathLength="1" class="ln"/>'});
+  svg.innerHTML=out;
+  if(!reduce)[].forEach.call(svg.querySelectorAll('.ln'),function(p,n){p.style.strokeDasharray=1;p.style.strokeDashoffset=1;p.getBoundingClientRect();p.style.transition='stroke-dashoffset 1.4s ease '+(n*.15)+'s';p.style.strokeDashoffset=0});
+  var sw=null;for(e=8;e<=30;e++){var bst=null,bv=1e30;algos.forEach(function(a){var x=key(P,e,a);if(x&&x<bv){bv=x;bst=a}});if(sw===null)sw=[bst,e];else if(sw[0]!==bst&&!sw[2]){sw[2]=[bst,e]}}
+  $('win').textContent=sw&&sw[2]?sw[0]+' wins up to 2^'+(sw[2][1]-1)+' elements, then '+sw[2][0]:(sw?sw[0]+' wins across the range':'')}
+ sel.onchange=chart;chart();
+ var g=$('map-grid'),sizes=[];for(e=8;e<=30;e++)sizes.push(e);
+ g.style.gridTemplateColumns='44px repeat('+sizes.length+',minmax(14px,1fr))';
+ var html='<div></div>'+sizes.map(function(e){return'<div style="text-align:center">'+(e%4===0?(Math.pow(2,e)*4>=1073741824?'G':Math.pow(2,e)*4>=1048576?'M':'K'):'')+'</div>'}).join('');
+ Ps.forEach(function(P){html+='<div class="mono">'+P+'</div>';sizes.forEach(function(e){var bst=null,bv=1e30;['ring','halving-doubling','tree'].forEach(function(a){var x=key(P,e,a);if(x&&x<bv){bv=x;bst=a}});html+='<div class="cell" style="background:'+COL[bst]+'" title="'+P+' ranks, 2^'+e+' elements: '+bst+'"></div>'})});
+ g.innerHTML=html;
+ var cells=g.querySelectorAll('.cell'),run=function(){[].forEach.call(cells,function(c,n){reduce?c.classList.add('on'):setTimeout(function(){c.classList.add('on')},n*3)})};
+ if(io){var o2=new IntersectionObserver(function(es){if(es[0].isIntersecting){run();o2.disconnect()}},{threshold:.2});o2.observe(g)}else run();
+}).catch(function(){$('win').textContent='Chart data loads from data.json on the published site.'});
+})();
+</script></body></html>
